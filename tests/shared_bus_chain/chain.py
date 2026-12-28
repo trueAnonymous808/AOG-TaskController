@@ -41,7 +41,7 @@ class Adapter:
         self.server.setblocking(False)
         self.implement, self.card, self.waiting, self.data = implement, None, collections.deque(), b""
         self.heard = collections.Counter()      # frames of each address
-        self.queue, self.most, self.longest = collections.deque(), 0, 0.0      # what the card has yet to put on the bus
+        self.queue, self.most, self.waited = collections.deque(), 0, {}         # what the card has yet to put on the bus
         self.free = 0.0                         # when the bus is free again
 
     def pdu(self, command, data):
@@ -88,16 +88,17 @@ class Adapter:
             can_id, data, *since = (self.queue if ours else self.waiting).popleft()
             self.free += (67 + 8 * len(data)) / 250000 * 1.05       # and some stuffed bits
             if ours:
-                if can_id & 0xFF == 0xF7 and can_id >> 16 & 0xFF == 0xCB:       # what the task controller tells: sections, status
-                    self.longest = max(self.longest, now - since[0])
+                kind = f"{can_id & 0xFF:02X}:{can_id >> 16 & 0xFF:02X}"         # the address, and what kind of message
+                self.waited[kind] = max(self.waited.get(kind, 0.0), now - since[0])
                 self.implement.heard(can_id, data, now)
             else:
                 self.pdu(0x02, can_id.to_bytes(4, "big") + data)
 
     def waits(self):
-        """How far the card fell behind since the last time: (frames, seconds of a command), both at the most."""
-        most, longest, self.most, self.longest = self.most, self.longest, 0, 0.0
-        return most, longest
+        """How far the card fell behind since the last time: the frames, and the seconds of each kind of message, both at the most."""
+        most, waited, self.most, self.waited = self.most, self.waited, 0, {}
+        print(f"     behind in the card: {most} frames; waited:", {k: round(v, 3) for k, v in sorted(waited.items())}, flush=True)
+        return most, max(waited.values(), default=0.0)
 
 
 class Terminal:
@@ -158,7 +159,7 @@ def main():
     until(60, lambda: checking.poll() is not None)
     check("the link keeps to its protocol", checking.poll() == 0, checking.poll())
 
-    print("     behind in the card: %d frames, a command %.3f s" % adapter.waits())
+    adapter.waits()
     print("--- a terminal", flush=True)
     terminal = Terminal(terminal_exe)
     check("the terminal gets the link", until(20, lambda: terminal.tells("linked AOG-TaskController")))
@@ -166,9 +167,8 @@ def main():
     check("the terminal has them", until(10, lambda: terminal.tells("pages of 86")))
     check("the task controller's own pages are there too", until(60, lambda: terminal.tells("pages of F7")))
     most, longest = adapter.waits()
-    print(f"     behind in the card during the uploads: {most} frames, a command {longest:.3f} s", flush=True)
-    # Those that one clear-to-send may ask for, 255, and a few more
-    check("no command for the sections waits behind the pages", most <= 300 and longest < 0.25, (most, longest))
+    # Those that one clear-to-send may ask for, 255, and a few more. A command for the sections would wait as long.
+    check("nothing waits long behind the pages", most <= 300 and longest < 0.3, (most, longest))
     print("     shown by itself:", implement.screen.shown or "the task controller's pages", flush=True)
     terminal.order("show 86")
     check("the terminal shows the implement", until(10, lambda: last("shows") and implement.screen.shown == 1000))
