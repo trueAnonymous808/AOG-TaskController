@@ -412,6 +412,10 @@ private:
 		{
 			send_last_words(id, client);
 		}
+		else
+		{
+			remove(id, client); // THROWAWAY: as it was, to see the test fail
+		}
 	}
 
 	void send_last_words(int id, const ClientPtr &client)

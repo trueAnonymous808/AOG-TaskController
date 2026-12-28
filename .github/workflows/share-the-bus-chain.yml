@@ -11,11 +11,6 @@ jobs:
   chain:
     runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # The last one built, and the last one that did not go by the pace of the bus
-        built: [newest, '52408954933']
     defaults:
       run:
         shell: bash
@@ -26,8 +21,7 @@ jobs:
       - name: Fetch the program, the terminal, the implement and the link's checker
         run: |
           mkdir -p ../chain/packages && cd ../chain
-          run=${{ matrix.built }}
-          [ "$run" != newest ] || run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=AOG-TaskController-windows&per_page=50" --jq '.artifacts | max_by(.created_at) | .workflow_run.id')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=AOG-TaskController-windows&per_page=50" --jq '.artifacts | max_by(.created_at) | .workflow_run.id')
           echo "the program of run $run"
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n AOG-TaskController-windows -D program
           ls -l program

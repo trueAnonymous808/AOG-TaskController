@@ -131,6 +131,11 @@ namespace
 		explicit Terminal(std::uint16_t port, const std::string &name = "trial", bool speaks = true, bool reads = true) :
 		  socket(io), speaks(speaks)
 		{
+			socket.open(tcp::v4());
+			if (!reads)
+			{
+				socket.set_option(boost::asio::socket_base::receive_buffer_size(4096)); // It is full soon
+			}
 			socket.connect(tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
 			std::string body(aow::link::kMagic, 4);
 			body += static_cast<char>(aow::link::kVersion);
@@ -141,7 +146,7 @@ namespace
 			write(hello);
 			if (reads)
 			{
-				reader = std::thread([this]() { read(); });
+				start_reading();
 			}
 			beater = std::thread([this]() { beat(); });
 		}
@@ -156,6 +161,11 @@ namespace
 				reader.join();
 			}
 			beater.join();
+		}
+
+		void start_reading()
+		{
+			reader = std::thread([this]() { read(); });
 		}
 
 		bool is_linked()
@@ -512,6 +522,45 @@ TEST_F(SharedBusTest, TheTerminalHearsTheTaskControllerNoSoonerThanTheBusCarries
 	EXPECT_LT(implementAt, MANY / 2) << "what the adapter heard was on the bus already";
 }
 
+TEST_F(SharedBusTest, OldFramesOfTheAdapterDoNotHoldTheTaskControllerBack)
+{
+	Terminal terminal(bus.get_port());
+	link(terminal);
+	for (std::uint32_t i = 0; i < 500; i++)
+	{
+		ASSERT_TRUE(bus.write_frame(numbered(0x18FF00F7, i)));
+	}
+	// The adapter hands over what it heard long ago, all at once
+	isobus::CANMessageFrame frame = {};
+	for (std::uint32_t i = 0; i < 4000; i++)
+	{
+		adapter->hear(numbered(0x18FF0080, i));
+		ASSERT_TRUE(read(frame));
+	}
+	ASSERT_TRUE(bus.write_frame(numbered(0x18FF10F7, 0)));
+	EXPECT_TRUE(within(1000ms, [&]() {
+		const auto frames = terminal.get_frames();
+		return !frames.empty() && 0x18FF10F7 == frames.back().id;
+	}));
+}
+
+TEST_F(SharedBusTest, ALongAnswerOfTheTerminalArrivesWhole)
+{
+	static constexpr std::uint32_t MANY = 255; // As much as one clear-to-send may ask for
+	Terminal terminal(bus.get_port());
+	link(terminal);
+	for (std::uint32_t i = 0; i < MANY; i++)
+	{
+		terminal.send(numbered(0x18FF0026, i));
+	}
+	isobus::CANMessageFrame frame = {};
+	for (std::uint32_t i = 0; i < MANY; i++)
+	{
+		ASSERT_TRUE(read(frame));
+		ASSERT_EQ(i, number_of(frame.data));
+	}
+}
+
 TEST_F(SharedBusTest, ATerminalThatFloodsLeavesTheBusToTheTaskController)
 {
 	Terminal terminal(bus.get_port());
@@ -608,18 +657,11 @@ TEST_F(SharedBusTest, TheTerminalLearnsThatTheAdapterIsGone)
 
 TEST_F(SharedBusTest, ItSaysGoodbyeAndCanBeOpenedAgain)
 {
-	isobus::CANMessageFrame frame = {};
-	for (std::uint32_t i = 0; i < 9; i++)
+	for (int i = 0; i < 3; i++)
 	{
 		bus.open();
 		Terminal terminal(bus.get_port());
 		link(terminal);
-		// Also while something is on its way to the terminal
-		for (std::uint32_t k = 0; k < 20 * (i % 3); k++)
-		{
-			adapter->hear(numbered(0x18FF0080, k));
-			ASSERT_TRUE(read(frame));
-		}
 		const auto start = Clock::now();
 		bus.close();
 		EXPECT_LT(Clock::now() - start, 1000ms);
@@ -627,6 +669,24 @@ TEST_F(SharedBusTest, ItSaysGoodbyeAndCanBeOpenedAgain)
 		EXPECT_EQ(aow::link::ShuttingDown, terminal.get_reason()) << "round " << i;
 		EXPECT_FALSE(bus.write_frame(numbered(0x18FF00F7, 1)));
 	}
+}
+
+TEST_F(SharedBusTest, ItSaysGoodbyeBehindWhatIsStillOnItsWay)
+{
+	Terminal terminal(bus.get_port(), "slow", true, false);
+	std::this_thread::sleep_for(100ms);
+	isobus::CANMessageFrame frame = {};
+	for (std::uint32_t i = 0; i < 3500; i++)
+	{
+		adapter->hear(numbered(0x18FF0080, i));
+		ASSERT_TRUE(read(frame));
+	}
+	std::thread closing([this]() { bus.close(); });
+	std::this_thread::sleep_for(200ms); // It has said its last words by now, and waits 300 ms for the other side
+	terminal.start_reading();
+	closing.join();
+	EXPECT_TRUE(within(1000ms, [&]() { return terminal.is_closed(); }));
+	EXPECT_EQ(aow::link::ShuttingDown, terminal.get_reason());
 }
 
 TEST_F(SharedBusTest, AnAdapterThatWasLostIsOpenedAgain)
