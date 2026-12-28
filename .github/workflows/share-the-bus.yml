@@ -1,0 +1,66 @@
+# Only for this branch: the new tests on both systems, the whole suite on Linux, the program for Windows.
+name: Share the bus
+on:
+  push:
+    branches: [share-the-bus]
+permissions:
+  contents: read
+concurrency:
+  group: share-the-bus
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - run: cmake -S . -B build -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=Release -Wno-dev
+      - run: cmake --build build --target shared_bus_tests
+      - run: ctest --test-dir build --output-on-failure -j 4 -R SharedBus
+      - name: The same with a look at the threads and the memory
+        run: |
+          cmake -S . -B tsan -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fsanitize=thread -Wno-dev
+          cmake --build tsan --target shared_bus_tests
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          ctest --test-dir tsan --output-on-failure -j 4 -R SharedBus
+          cmake -S . -B asan -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -Wno-dev
+          cmake --build asan --target shared_bus_tests
+          ctest --test-dir asan --output-on-failure -j 4 -R SharedBus
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - run: cmake -S . -B build -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=Release -Wno-dev
+      - run: cmake --build build
+      - run: cmake --build build --target aog_tc_tests
+      - run: ctest --test-dir build --output-on-failure -j 4
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q clang-format==16.0.6 cmake-format pyyaml
+      - run: |
+          clang-format --style=file -i src/shared_bus.cpp include/shared_bus.hpp tests/shared_bus_tests.cpp src/main.cpp lib/aow-link/aow_link.cpp lib/aow-link/aow_link.h
+          cmake-format -i CMakeLists.txt tests/CMakeLists.txt
+          git diff --exit-code
+      - if: always()
+        run: cmake-lint CMakeLists.txt tests/CMakeLists.txt
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DAOG_TC_VALIDATE_IOP=ON -Wno-dev
+      - run: cmake --build build --config Release --parallel --target shared_bus_tests
+      - run: ctest --test-dir build -C Release --output-on-failure -j 4 -R SharedBus
+      - run: cmake --build build --config Release --parallel --target AOG-TaskController
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AOG-TaskController-windows
+          path: |
+            build/Release/*.exe
+            build/Release/*.dll
+          retention-days: 5

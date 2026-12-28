@@ -112,9 +112,13 @@ set_property(
   APPEND
   PROPERTY CMAKE_CONFIGURE_DEPENDS "${AOG_TC_IOP_SOURCE}")
 
-file(GLOB_RECURSE SRC_FILES ${CMAKE_CURRENT_LIST_DIR}/src/*.cpp
-     ${CMAKE_CURRENT_LIST_DIR}/tasks/src/*.cpp
-     ${CMAKE_CURRENT_LIST_DIR}/vt/src/*.cpp)
+file(
+  GLOB_RECURSE
+  SRC_FILES
+  ${CMAKE_CURRENT_LIST_DIR}/src/*.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/tasks/src/*.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/vt/src/*.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/lib/aow-link/*.cpp)
 if(WIN32)
   add_executable(${PROJECT_NAME} ${SRC_FILES} resources/AppIcon.rc)
 else()
@@ -133,6 +137,7 @@ target_include_directories(
           ${CMAKE_CURRENT_LIST_DIR}/tasks/include
           ${CMAKE_CURRENT_LIST_DIR}/vt/include
           ${CMAKE_CURRENT_LIST_DIR}/vt/pool
+          ${CMAKE_CURRENT_LIST_DIR}/lib/aow-link
           ${AOG_TC_GENERATED_INCLUDE_DIR})
 
 target_compile_definitions(

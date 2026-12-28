@@ -151,6 +151,24 @@ aog_tc_add_test(
   DEFINITIONS
   PROJECT_VERSION="${PROJECT_VERSION}")
 
+aog_tc_add_test(
+  shared_bus_tests
+  SOURCES
+  shared_bus_tests.cpp
+  ${AOG_TC_ROOT}/src/shared_bus.cpp
+  ${AOG_TC_ROOT}/src/async_log.cpp
+  ${AOG_TC_ROOT}/lib/aow-link/aow_link.cpp
+  LIBRARIES
+  ${STACK_LIBS}
+  isobus::HardwareIntegration
+  Boost::asio
+  Threads::Threads
+  INCLUDES
+  ${AOG_TC_ROOT}/lib/aow-link
+  PROPERTIES
+  TIMEOUT
+  60)
+
 aog_tc_add_test(element_hierarchy_tests SOURCES element_hierarchy_tests.cpp
                 LIBRARIES ${STACK_LIBS})
 

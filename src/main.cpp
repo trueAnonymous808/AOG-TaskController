@@ -3,6 +3,7 @@
 #include "crash_handler.hpp"
 #include "logging.cpp"
 #include "settings.hpp"
+#include "shared_bus.hpp"
 
 #include "isobus/hardware_integration/available_can_drivers.hpp"
 #include "isobus/isobus/can_stack_logger.hpp"
@@ -374,7 +375,14 @@ static std::shared_ptr<isobus::CANHardwarePlugin> prepare_application(const std:
 		return nullptr;
 	}
 
-	return create_can_driver(argumentProcessor);
+	auto canDriver = create_can_driver(argumentProcessor);
+	if (canDriver && (CANAdapter::ADAPTER_SOCKETCAN != argumentProcessor.get_can_adapter()))
+	{
+		// Only one program can open such an adapter, so a virtual terminal beside us gets it through us.
+		// With SocketCAN every program has the card anyway.
+		canDriver = std::make_shared<SharedBus>(canDriver);
+	}
+	return canDriver;
 }
 
 static int run_application_loop(std::shared_ptr<isobus::CANHardwarePlugin> canDriver)
