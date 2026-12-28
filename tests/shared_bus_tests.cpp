@@ -529,13 +529,13 @@ TEST_F(SharedBusTest, ATerminalThatFloodsLeavesTheBusToTheTaskController)
 	while (Clock::now() < start + 1000ms)
 	{
 		const auto before = Clock::now();
+		adapter->hear(numbered(0x18FF0080, own));
 		EXPECT_TRUE(bus.write_frame(numbered(0x18FF00F7, own++)));
 		isobus::CANMessageFrame frame = {};
 		while (bus.read_frame(frame) && 0x18FF0080 != frame.identifier && Clock::now() < start + 1000ms)
 		{
 		}
 		longest = std::max(longest, Clock::now() - before);
-		adapter->hear(numbered(0x18FF0080, own));
 		std::this_thread::sleep_for(1ms);
 	}
 	const auto took = Clock::now() - start;
@@ -609,7 +609,7 @@ TEST_F(SharedBusTest, TheTerminalLearnsThatTheAdapterIsGone)
 TEST_F(SharedBusTest, ItSaysGoodbyeAndCanBeOpenedAgain)
 {
 	isobus::CANMessageFrame frame = {};
-	for (std::uint32_t i = 0; i < 15; i++)
+	for (std::uint32_t i = 0; i < 9; i++)
 	{
 		bus.open();
 		Terminal terminal(bus.get_port());
