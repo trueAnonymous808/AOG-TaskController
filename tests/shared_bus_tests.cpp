@@ -389,27 +389,34 @@ TEST_F(SharedBusTest, TheTaskControllerHearsTheTerminalAtOnce)
 TEST_F(SharedBusTest, NothingIsLostOrChangesPlaces)
 {
 	static constexpr std::uint32_t MANY = 3000;
+	// Ten at once, then a rest: the shortest one that Windows knows is 15 ms, and after each frame it would take minutes
+	const auto rest_after = [](std::uint32_t i) {
+		if (9 == i % 10)
+		{
+			std::this_thread::sleep_for(1ms);
+		}
+	};
 	Terminal terminal(bus.get_port());
 	link(terminal);
-	std::thread implement([this]() {
+	std::thread implement([this, rest_after]() {
 		for (std::uint32_t i = 0; i < MANY; i++)
 		{
 			adapter->hear(numbered(0x18FF0080, i));
-			std::this_thread::sleep_for(100us);
+			rest_after(i);
 		}
 	});
-	std::thread taskController([this]() {
+	std::thread taskController([this, rest_after]() {
 		for (std::uint32_t i = 0; i < MANY; i++)
 		{
 			EXPECT_TRUE(bus.write_frame(numbered(0x18FF00F7, i)));
-			std::this_thread::sleep_for(100us);
+			rest_after(i);
 		}
 	});
-	std::thread operating([&terminal]() {
+	std::thread operating([&terminal, rest_after]() {
 		for (std::uint32_t i = 0; i < MANY; i++)
 		{
 			terminal.send(numbered(0x18FF0026, i));
-			std::this_thread::sleep_for(100us);
+			rest_after(i);
 		}
 	});
 	std::uint32_t fromImplement = 0, fromTerminal = 0;

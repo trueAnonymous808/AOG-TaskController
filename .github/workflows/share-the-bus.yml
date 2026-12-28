@@ -68,8 +68,10 @@ jobs:
       - run: cmake -S . -B build -DAOG_TC_VALIDATE_IOP=ON -Wno-dev
       - run: cmake --build build --config Release --parallel --target shared_bus_tests
       - run: ctest --test-dir build -C Release --output-on-failure -j 4 -R SharedBus
-      - run: cmake --build build --config Release --parallel --target AOG-TaskController
+      - if: ${{ !cancelled() }}
+        run: cmake --build build --config Release --parallel --target AOG-TaskController
       - name: The whole chain with an imitated implement and a real terminal
+        if: ${{ !cancelled() }}
         shell: bash
         timeout-minutes: 10
         run: |
