@@ -1,0 +1,36 @@
+# The whole chain on Windows, with the program that the other workflow of this branch built last. Only for the branch.
+name: Share the bus, the whole chain
+on:
+  push:
+    branches: [share-the-bus]
+    paths: ['tests/shared_bus_chain/**', '.github/workflows/share-the-bus-chain.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  chain:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the program, the terminal, the implement and the link's checker
+        run: |
+          mkdir -p ../chain/packages && cd ../chain
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=AOG-TaskController-windows&per_page=1" --jq '.artifacts[0].workflow_run.id')
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n AOG-TaskController-windows -D program
+          ls -l program
+          curl -sfSL -o packages/SharpIsoTerm.0.1.4.nupkg https://github.com/chriskinal/SharpIsoTerm/releases/download/v0.1.4/SharpIsoTerm.0.1.4.nupkg
+          echo "e6eaaf3cb3a44bc26e47483994e7fd4ace2a7d7a9927ee7b1bf000c3f751e614  packages/SharpIsoTerm.0.1.4.nupkg" | sha256sum -c
+          curl -sfSO https://raw.githubusercontent.com/trueAnonymous808/AgOpenOS/6aa05112ed8d691edd7dbd71b51bad6ee0d07779/tests/vm/implement.py
+          curl -sfSO https://raw.githubusercontent.com/chriskinal/SharpIsoTerm/e577c43e7a81edcedf7cd5c28bf3ad2a67b115ab/bench/aowlink_check.py
+      - run: dotnet build -c Release -o ../chain/terminal tests/shared_bus_chain/terminal/terminal.csproj -v q --source "$(cygpath -m "$PWD/../chain/packages")" --source https://api.nuget.org/v3/index.json
+      - name: The whole chain with an imitated implement and a real terminal
+        timeout-minutes: 10
+        run: |
+          cd ../chain
+          python "$GITHUB_WORKSPACE/tests/shared_bus_chain/chain.py" program/AOG-TaskController.exe terminal/terminal.exe implement.py aowlink_check.py

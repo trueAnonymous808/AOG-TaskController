@@ -3,6 +3,7 @@ name: Share the bus
 on:
   push:
     branches: [share-the-bus]
+    paths-ignore: ['tests/shared_bus_chain/**', '.github/workflows/share-the-bus-chain.yml']
 permissions:
   contents: read
 jobs:
@@ -70,16 +71,6 @@ jobs:
       - run: ctest --test-dir build -C Release --output-on-failure -j 4 -R SharedBus
       - if: ${{ !cancelled() }}
         run: cmake --build build --config Release --parallel --target AOG-TaskController
-      - name: The whole chain with an imitated implement and a real terminal
-        if: ${{ !cancelled() }}
-        shell: bash
-        timeout-minutes: 10
-        run: |
-          mkdir -p ../chain && cd ../chain
-          curl -sfSO https://raw.githubusercontent.com/trueAnonymous808/AgOpenOS/6aa05112ed8d691edd7dbd71b51bad6ee0d07779/tests/vm/implement.py
-          curl -sfSO https://raw.githubusercontent.com/chriskinal/SharpIsoTerm/e577c43e7a81edcedf7cd5c28bf3ad2a67b115ab/bench/aowlink_check.py
-          dotnet build -c Release -o terminal "$GITHUB_WORKSPACE/tests/shared_bus_chain/terminal/terminal.csproj" -v q
-          python "$GITHUB_WORKSPACE/tests/shared_bus_chain/chain.py" "$GITHUB_WORKSPACE/build/Release/AOG-TaskController.exe" terminal/terminal.exe implement.py aowlink_check.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:
