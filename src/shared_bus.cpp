@@ -113,7 +113,7 @@ private:
 		}
 
 		tcp::socket socket;
-		std::array<std::uint8_t, 1024> input; ///< At most 51 frames of 8 bytes, which its share of the bus takes in 54 of the 100 ms that they may wait
+		std::array<std::uint8_t, 1024> input; ///< At most 51 frames of 8 bytes, which get through in 60 of the 100 ms that they may wait
 		std::string output; ///< What is being sent
 		bool sending = false;
 		bool waiting = false; ///< Nothing is read from it until the bus took what it sent
@@ -317,7 +317,7 @@ private:
 			}
 			else if (client->leaving)
 			{
-				send_last_words(id, client);
+				go_on_leaving(id, client);
 			}
 			work();
 		});
@@ -422,19 +422,21 @@ private:
 		client->lastWords = lastWords;
 		if (!client->sending)
 		{
-			send_last_words(id, client);
+			go_on_leaving(id, client);
 		}
 	}
 
-	void send_last_words(int id, const ClientPtr &client)
+	/// Nothing is being sent to it: now its last words, and then the end of this side.
+	void go_on_leaving(int id, const ClientPtr &client)
 	{
-		boost::system::error_code error;
-		client->socket.non_blocking(true, error);
-		client->socket.write_some(boost::asio::buffer(client->lastWords), error);
-		if (!error)
+		if (!client->lastWords.empty())
 		{
-			client->socket.shutdown(tcp::socket::shutdown_send, error);
+			client->output.swap(client->lastWords);
+			send(id, client);
+			return;
 		}
+		boost::system::error_code error;
+		client->socket.shutdown(tcp::socket::shutdown_send, error);
 		if (error)
 		{
 			remove(id, client);
