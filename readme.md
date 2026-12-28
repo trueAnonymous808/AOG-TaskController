@@ -50,6 +50,10 @@ The `proemion` adapter talks to a Proemion CANlink device over TCP, so it needs 
 AOG-TaskController --can_adapter=proemion --can_channel=192.168.1.1
 ```
 
+### A virtual terminal on the same computer
+
+Most of these adapters can only be opened by one program. AOG-TaskController shares its adapter with one virtual terminal (VT) on the same computer, for example the one in AgOpenGPS, which shows the implement's own screen: the terminal connects to `127.0.0.1:2323` and sends and receives every CAN frame there, over the [AOW link](https://github.com/chriskinal/SharpIsoTerm/blob/main/docs/TRANSPORT.md) protocol. There is nothing to set. The port can't be reached from the network. With `socketcan` this is not needed, as several programs can use the same interface.
+
 ## Raising tickets
 
 Open %APPDATA% folder in explorer.

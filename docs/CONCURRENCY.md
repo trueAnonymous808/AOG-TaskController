@@ -11,6 +11,8 @@ by guessing, and a wrong guess has already sent work in the wrong direction once
 | **main** | the loop in `main.cpp` | `Application::update()`: the UDP socket, `tcServer->update()` and so every `MyTCServer` override, TECU / speed / NMEA `update()`, `vtClient->update()`, application-scheduled sends, VT strings |
 | **stack update** | `CANHardwareInterface::start()` in `Application::setup_can_hardware()` | `CANNetworkManager::CANNetwork.update()`: address claims, TP/ETP, transmitting queued frames, and every PGN callback, called inline as each frame is processed |
 | **stack receive** | `CANHardwareInterface`, one per CAN channel | Reads frames from the driver into a bounded queue and wakes the update thread |
+| **shared bus reader** | `SharedBus::open()`, for every adapter but SocketCAN | Reads frames from the real driver, hands them to the stack receive thread and to the shared bus link |
+| **shared bus link** | the same | The connection of a virtual terminal on this computer (`shared_bus.cpp`). Writes the terminal's frames to the driver; `SharedBus::writeMutex` keeps them apart from the stack's |
 | **log writer** | the first `log()` call (`async_log.cpp`) | Writes queued log lines to `std::cout` (and the `--log2file` copy) |
 
 Application code runs on main, with three small exceptions on the stack threads: the VT event

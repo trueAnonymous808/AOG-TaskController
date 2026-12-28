@@ -5,9 +5,6 @@ on:
     branches: [share-the-bus]
 permissions:
   contents: read
-concurrency:
-  group: share-the-bus
-  cancel-in-progress: true
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -15,6 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+          restore-keys: deps-${{ runner.os }}-
       - run: cmake -S . -B build -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=Release -Wno-dev
       - run: cmake --build build --target shared_bus_tests
       - run: ctest --test-dir build --output-on-failure -j 4 -R SharedBus
@@ -33,6 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+          restore-keys: deps-${{ runner.os }}-
       - run: cmake -S . -B build -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=Release -Wno-dev
       - run: cmake --build build
       - run: cmake --build build --target aog_tc_tests
@@ -53,11 +60,26 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+          restore-keys: deps-${{ runner.os }}-
       - run: cmake -S . -B build -DAOG_TC_VALIDATE_IOP=ON -Wno-dev
       - run: cmake --build build --config Release --parallel --target shared_bus_tests
       - run: ctest --test-dir build -C Release --output-on-failure -j 4 -R SharedBus
       - run: cmake --build build --config Release --parallel --target AOG-TaskController
-      - uses: actions/upload-artifact@v4
+      - name: The whole chain with an imitated implement and a real terminal
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          mkdir -p ../chain && cd ../chain
+          curl -sfSO https://raw.githubusercontent.com/trueAnonymous808/AgOpenOS/6aa05112ed8d691edd7dbd71b51bad6ee0d07779/tests/vm/implement.py
+          curl -sfSO https://raw.githubusercontent.com/chriskinal/SharpIsoTerm/e577c43e7a81edcedf7cd5c28bf3ad2a67b115ab/bench/aowlink_check.py
+          dotnet build -c Release -o terminal "$GITHUB_WORKSPACE/tests/shared_bus_chain/terminal/terminal.csproj" -v q
+          python "$GITHUB_WORKSPACE/tests/shared_bus_chain/chain.py" "$GITHUB_WORKSPACE/build/Release/AOG-TaskController.exe" terminal/terminal.exe implement.py aowlink_check.py
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: AOG-TaskController-windows
           path: |

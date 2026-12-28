@@ -87,7 +87,8 @@ private:
 	using ClientPtr = std::shared_ptr<Client>;
 
 	static constexpr std::size_t MAX_FOR_TERMINAL = 2000; ///< About a second of a full bus
-	static constexpr std::size_t MAX_UNSENT_BYTES = 256 * 1024; ///< A terminal that is this far behind does not read
+	static constexpr std::size_t MAX_UNSENT_BYTES = 64 * 1024; ///< Two seconds of a full bus. A terminal that is this far behind does not read
+	static constexpr int SEND_BUFFER_BYTES = 32 * 1024; ///< The system would keep megabytes for it, and it would get them late
 	static constexpr std::uint32_t BITRATE = 250000;
 
 	static std::uint64_t now_ms()
@@ -181,6 +182,7 @@ private:
 			}
 			boost::system::error_code ignored;
 			socket.set_option(tcp::no_delay(true), ignored);
+			socket.set_option(boost::asio::socket_base::send_buffer_size(SEND_BUFFER_BYTES), ignored);
 			const int id = nextId++;
 			const auto client = std::make_shared<Client>(std::move(socket));
 			clients[id] = client;
