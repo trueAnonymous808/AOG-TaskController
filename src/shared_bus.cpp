@@ -9,12 +9,14 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <utility>
 #include <vector>
 
 using boost::asio::ip::tcp;
+using Clock = std::chrono::steady_clock;
 
 /// The terminal's side: a server for the AOW link, on a thread of its own.
 class SharedBus::Link : private aow::link::Bus
@@ -48,14 +50,18 @@ public:
 		return listeningPort;
 	}
 
-	/// A frame that is on the bus, for the terminal. Any thread, returns at once.
-	void frame_on_bus(const isobus::CANMessageFrame &canFrame)
+	/// A frame that the adapter heard, for the terminal. Any thread, returns at once.
+	void frame_from_bus(const isobus::CANMessageFrame &canFrame)
 	{
 		if (!wanted)
 		{
 			return;
 		}
 		const std::lock_guard<std::mutex> lock(forTerminalMutex);
+		if (busFreeAt > Clock::now())
+		{
+			busFreeAt += time_on_bus(canFrame); // What waits in the adapter had to let it pass
+		}
 		if (forTerminal.size() >= MAX_FOR_TERMINAL)
 		{
 			lostFrames++;
@@ -63,6 +69,29 @@ public:
 		}
 		forTerminal.push_back(canFrame);
 		if (1 == forTerminal.size())
+		{
+			boost::asio::post(io, [this]() { work(); });
+		}
+	}
+
+	/// A frame of the task controller that the adapter took, for the terminal. Any thread, returns at once.
+	/// The terminal gets it when the bus can have carried it, not before: otherwise nothing would slow down the upload
+	/// of the task controller's own pages, and the commands for the sections would wait behind thousands of frames.
+	void frame_to_bus(const isobus::CANMessageFrame &canFrame)
+	{
+		if (!wanted)
+		{
+			return;
+		}
+		const std::lock_guard<std::mutex> lock(forTerminalMutex);
+		const auto due = occupy_bus(canFrame);
+		if (underway.size() >= MAX_FOR_TERMINAL)
+		{
+			lostFrames++;
+			return;
+		}
+		underway.emplace_back(due, canFrame);
+		if (1 == underway.size())
 		{
 			boost::asio::post(io, [this]() { work(); });
 		}
@@ -81,8 +110,10 @@ private:
 		std::array<std::uint8_t, 4096> input;
 		std::string output; ///< What is being sent
 		bool sending = false;
+		bool waiting = false; ///< Nothing is read from it until the bus took what it sent
+		std::string lastWords;
 		bool leaving = false; ///< It gets its last words, and is closed when it has closed its end, or after a while
-		std::chrono::steady_clock::time_point leaveUntil;
+		Clock::time_point leaveUntil;
 	};
 	using ClientPtr = std::shared_ptr<Client>;
 
@@ -90,6 +121,22 @@ private:
 	static constexpr std::size_t MAX_UNSENT_BYTES = 64 * 1024; ///< Two seconds of a full bus. A terminal that is this far behind does not read
 	static constexpr int SEND_BUFFER_BYTES = 32 * 1024; ///< The system would keep megabytes for it, and it would get them late
 	static constexpr std::uint32_t BITRATE = 250000;
+	static constexpr int TERMINAL_SHARE = 2; ///< One frame of the terminal, then room for one of the others: half of the bus
+	static constexpr std::chrono::milliseconds TERMINAL_AHEAD = std::chrono::milliseconds(40); ///< So much it may send at once
+
+	/// How long a frame takes on the bus, at the least: without the bits that are stuffed in
+	static std::chrono::microseconds time_on_bus(const isobus::CANMessageFrame &canFrame)
+	{
+		return std::chrono::microseconds(((canFrame.isExtendedFrame ? 67 : 47) + 8 * canFrame.dataLength) * (1000000 / BITRATE));
+	}
+
+	/// Counts a frame that the adapter took. The caller holds forTerminalMutex.
+	/// @returns When the bus can have carried it, behind everything that waits in the adapter
+	Clock::time_point occupy_bus(const isobus::CANMessageFrame &canFrame)
+	{
+		busFreeAt = std::max(busFreeAt, Clock::now()) + time_on_bus(canFrame);
+		return busFreeAt;
+	}
 
 	static std::uint64_t now_ms()
 	{
@@ -212,10 +259,28 @@ private:
 				{
 					gateway.received(id, client->input.data(), length, now_ms());
 				}
-				read(id, client);
+				work(); // First what it sent, so one that floods cannot fill the memory
+				read_when_done(id, client);
+				return;
 			}
 			work();
 		});
+	}
+
+	/// Reads on once the bus took, or dropped, what the terminal has sent.
+	void read_when_done(int id, const ClientPtr &client)
+	{
+		if (!client->socket.is_open())
+		{
+			return;
+		}
+		if (gateway.txPending())
+		{
+			client->waiting = true; // work() goes on with it
+			return;
+		}
+		client->waiting = false;
+		read(id, client);
 	}
 
 	void send(int id, const ClientPtr &client)
@@ -232,6 +297,10 @@ private:
 			{
 				gateway.lost(id, error.message());
 				remove(id, client);
+			}
+			else if (client->leaving)
+			{
+				send_last_words(id, client);
 			}
 			work();
 		});
@@ -253,6 +322,12 @@ private:
 		{
 			const std::lock_guard<std::mutex> lock(forTerminalMutex);
 			frames.swap(forTerminal);
+			const auto now = Clock::now();
+			while (!underway.empty() && underway.front().first <= now)
+			{
+				frames.push_back(underway.front().second);
+				underway.pop_front();
+			}
 		}
 		aow::link::Channel channel;
 		channel.bitrate = BITRATE;
@@ -265,7 +340,7 @@ private:
 		}
 		gateway.tick(now_ms());
 
-		const auto now = std::chrono::steady_clock::now();
+		const auto now = Clock::now();
 		for (const auto &[id, client] : std::map<int, ClientPtr>(clients))
 		{
 			std::string *output = gateway.output(id);
@@ -282,6 +357,10 @@ private:
 			{
 				remove(id, client);
 			}
+			if (client->waiting)
+			{
+				read_when_done(id, client);
+			}
 		}
 		for (auto &[id, lastWords] : gateway.takeClosing())
 		{
@@ -295,7 +374,15 @@ private:
 		wanted = !clients.empty();
 		if (wanted)
 		{
-			workTimer.expires_after(std::chrono::milliseconds(gateway.txPending() ? 1 : 10));
+			auto next = Clock::now() + std::chrono::milliseconds(gateway.txPending() ? 1 : 10);
+			{
+				const std::lock_guard<std::mutex> lock(forTerminalMutex);
+				if (!underway.empty())
+				{
+					next = std::min(next, underway.front().first);
+				}
+			}
+			workTimer.expires_at(next);
 			workTimer.async_wait([this](const boost::system::error_code &canceled) {
 				if (!canceled)
 				{
@@ -313,23 +400,33 @@ private:
 	/// would reset the connection, and Windows then throws away what the other side has not read yet.
 	void say_goodbye(int id, const ClientPtr &client, const std::string &lastWords)
 	{
-		boost::system::error_code error;
-		if (!lastWords.empty() && !client->sending)
+		if (lastWords.empty())
 		{
-			client->socket.non_blocking(true, error);
-			client->socket.write_some(boost::asio::buffer(lastWords), error);
-			if (!error)
-			{
-				client->socket.shutdown(tcp::socket::shutdown_send, error);
-			}
-			if (!error)
-			{
-				client->leaving = true;
-				client->leaveUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
-				return;
-			}
+			remove(id, client);
+			return;
 		}
-		remove(id, client);
+		client->leaving = true;
+		client->leaveUntil = Clock::now() + std::chrono::milliseconds(300);
+		client->lastWords = lastWords;
+		if (!client->sending)
+		{
+			send_last_words(id, client);
+		}
+	}
+
+	void send_last_words(int id, const ClientPtr &client)
+	{
+		boost::system::error_code error;
+		client->socket.non_blocking(true, error);
+		client->socket.write_some(boost::asio::buffer(client->lastWords), error);
+		if (!error)
+		{
+			client->socket.shutdown(tcp::socket::shutdown_send, error);
+		}
+		if (error)
+		{
+			remove(id, client);
+		}
 	}
 
 	static aow::link::Frame to_link(const isobus::CANMessageFrame &canFrame)
@@ -337,7 +434,7 @@ private:
 		aow::link::Frame frame;
 		frame.extended = canFrame.isExtendedFrame;
 		frame.id = canFrame.identifier;
-		frame.timeUs = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		frame.timeUs = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
 		frame.len = std::min<std::uint8_t>(canFrame.dataLength, 8);
 		std::memcpy(frame.data, canFrame.data, frame.len);
 		return frame;
@@ -346,18 +443,31 @@ private:
 	// The gateway hands over a frame of the terminal, and tries it again for a tenth of a second while it is "Full"
 	Write write(const aow::link::Frame &frame) override
 	{
+		const auto now = Clock::now();
+		if (terminalFreeAt > now + TERMINAL_AHEAD)
+		{
+			return Write::Full; // It never gets the whole bus, whatever goes wrong in it
+		}
 		isobus::CANMessageFrame canFrame = {};
 		canFrame.isExtendedFrame = frame.extended;
 		canFrame.identifier = frame.id;
 		canFrame.dataLength = frame.len;
 		std::memcpy(canFrame.data, frame.data, frame.len);
-		return writeFrame(canFrame) ? Write::Sent : Write::Full;
+		if (!writeFrame(canFrame))
+		{
+			return Write::Full;
+		}
+		terminalFreeAt = std::max(terminalFreeAt, now) + TERMINAL_SHARE * time_on_bus(canFrame);
+		const std::lock_guard<std::mutex> lock(forTerminalMutex);
+		occupy_bus(canFrame);
+		return Write::Sent;
 	}
 
 	void drain(std::uint8_t) override
 	{
 		const std::lock_guard<std::mutex> lock(forTerminalMutex);
 		forTerminal.clear();
+		underway.clear();
 	}
 
 	const WriteFrame writeFrame;
@@ -368,7 +478,9 @@ private:
 	std::atomic<std::uint32_t> lostFrames = { 0 };
 
 	std::mutex forTerminalMutex;
-	std::vector<isobus::CANMessageFrame> forTerminal;
+	std::vector<isobus::CANMessageFrame> forTerminal; ///< What was on the bus
+	std::deque<std::pair<Clock::time_point, isobus::CANMessageFrame>> underway; ///< What the adapter took, and when the bus can have carried it
+	Clock::time_point busFreeAt; ///< When the bus can have carried everything that the adapter took
 
 	// The rest belongs to the link's thread
 	boost::asio::io_context io;
@@ -377,6 +489,7 @@ private:
 	boost::asio::steady_timer workTimer;
 	aow::link::Gateway gateway;
 	std::map<int, ClientPtr> clients;
+	Clock::time_point terminalFreeAt; ///< When the terminal has used up its share
 	int nextId = 1;
 	bool listenErrorLogged = false;
 	bool stopping = false;
@@ -417,16 +530,28 @@ void SharedBus::open()
 {
 	if (running)
 	{
-		return;
+		if (adapter->get_is_valid())
+		{
+			return;
+		}
+		close(); // It was lost, and is opened once more
 	}
+	opened = true;
 	adapter->open();
 	if (!adapter->get_is_valid())
 	{
 		return;
 	}
+	try
+	{
+		link = std::make_unique<Link>(
+		  adapter->get_name(), port, [this](const isobus::CANMessageFrame &canFrame) { return write_from_terminal(canFrame); }, [this]() { return adapter->get_is_valid(); });
+	}
+	catch (const std::exception &e)
+	{
+		log("Shared bus") << "No terminal can use the adapter: " << e.what() << std::endl;
+	}
 	running = true;
-	link = std::make_unique<Link>(
-	  adapter->get_name(), port, [this](const isobus::CANMessageFrame &canFrame) { return write_from_terminal(canFrame); }, [this]() { return adapter->get_is_valid(); });
 	reader = std::thread([this]() { read_adapter(); });
 }
 
@@ -443,7 +568,11 @@ void SharedBus::close()
 	}
 	link.reset();
 	received.clear();
-	adapter->close();
+	if (opened)
+	{
+		opened = false; // Not every driver can be closed twice
+		adapter->close();
+	}
 }
 
 bool SharedBus::read_frame(isobus::CANMessageFrame &canFrame)
@@ -468,7 +597,10 @@ bool SharedBus::write_frame(const isobus::CANMessageFrame &canFrame)
 	{
 		return false;
 	}
-	link->frame_on_bus(canFrame);
+	if (link)
+	{
+		link->frame_to_bus(canFrame);
+	}
 	return true;
 }
 
@@ -517,7 +649,10 @@ void SharedBus::read_adapter()
 			std::this_thread::yield();
 			continue;
 		}
-		link->frame_on_bus(canFrame);
+		if (link)
+		{
+			link->frame_from_bus(canFrame);
+		}
 		{
 			std::unique_lock<std::mutex> lock(receivedMutex);
 			receivedChanged.wait(lock, [this]() { return received.size() < MAX_RECEIVED || !running; });

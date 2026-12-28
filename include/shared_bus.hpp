@@ -24,6 +24,7 @@
 /// terminal also goes to the task controller, each once the adapter took it.
 ///
 /// Nothing of the task controller waits for the terminal, and without a terminal this only passes the frames on.
+/// The terminal gets a frame of the task controller only when the bus can have carried it, and may use half of the bus.
 class SharedBus : public isobus::CANHardwarePlugin
 {
 public:
@@ -60,6 +61,7 @@ private:
 	std::unique_ptr<Link> link;
 	std::thread reader;
 	std::atomic_bool running = { false };
+	bool opened = false; ///< The adapter was opened, and not closed since
 
 	std::mutex writeMutex; ///< The drivers expect one writer, but the terminal's frames come from another thread
 
