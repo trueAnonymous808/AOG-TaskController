@@ -58,17 +58,23 @@ public:
 			return;
 		}
 		const std::lock_guard<std::mutex> lock(forTerminalMutex);
-		if (busFreeAt > Clock::now())
+		const auto now = Clock::now();
+		const bool wasEmpty = forTerminal.empty();
+		take_carried(now); // First the question, then the answer
+		if (busFreeAt > now)
 		{
-			busFreeAt += time_on_bus(canFrame); // What waits in the adapter had to let it pass
+			// What waits in the adapter had to let it pass; unless the driver kept it for long, and hands over many at once
+			busFreeAt = std::max(busFreeAt, std::min(busFreeAt + time_on_bus(canFrame), now + LONGEST_AHEAD));
 		}
-		if (forTerminal.size() >= MAX_FOR_TERMINAL)
+		if (forTerminal.size() < MAX_FOR_TERMINAL)
+		{
+			forTerminal.push_back(canFrame);
+		}
+		else
 		{
 			lostFrames++;
-			return;
 		}
-		forTerminal.push_back(canFrame);
-		if (1 == forTerminal.size())
+		if (wasEmpty)
 		{
 			boost::asio::post(io, [this]() { work(); });
 		}
@@ -107,7 +113,7 @@ private:
 		}
 
 		tcp::socket socket;
-		std::array<std::uint8_t, 4096> input;
+		std::array<std::uint8_t, 1024> input; ///< At most 51 frames of 8 bytes, which its share of the bus takes in 54 of the 100 ms that they may wait
 		std::string output; ///< What is being sent
 		bool sending = false;
 		bool waiting = false; ///< Nothing is read from it until the bus took what it sent
@@ -123,11 +129,12 @@ private:
 	static constexpr std::uint32_t BITRATE = 250000;
 	static constexpr int TERMINAL_SHARE = 2; ///< One frame of the terminal, then room for one of the others: half of the bus
 	static constexpr std::chrono::milliseconds TERMINAL_AHEAD = std::chrono::milliseconds(40); ///< So much it may send at once
+	static constexpr std::chrono::milliseconds LONGEST_AHEAD = std::chrono::milliseconds(500); ///< More than one upload keeps waiting in the adapter
 
-	/// How long a frame takes on the bus, at the least: without the bits that are stuffed in
-	static std::chrono::microseconds time_on_bus(const isobus::CANMessageFrame &canFrame)
+	/// How long a frame takes on the bus, with a tenth more for the bits that are stuffed in
+	static std::chrono::nanoseconds time_on_bus(const isobus::CANMessageFrame &canFrame)
 	{
-		return std::chrono::microseconds(((canFrame.isExtendedFrame ? 67 : 47) + 8 * canFrame.dataLength) * (1000000 / BITRATE));
+		return std::chrono::nanoseconds(((canFrame.isExtendedFrame ? 67 : 47) + 8 * canFrame.dataLength) * (1100000000LL / BITRATE));
 	}
 
 	/// Counts a frame that the adapter took. The caller holds forTerminalMutex.
@@ -136,6 +143,16 @@ private:
 	{
 		busFreeAt = std::max(busFreeAt, Clock::now()) + time_on_bus(canFrame);
 		return busFreeAt;
+	}
+
+	/// Moves what the bus has carried by now to what the terminal gets. The caller holds forTerminalMutex.
+	void take_carried(Clock::time_point now)
+	{
+		while (!underway.empty() && underway.front().first <= now)
+		{
+			forTerminal.push_back(underway.front().second);
+			underway.pop_front();
+		}
 	}
 
 	static std::uint64_t now_ms()
@@ -321,13 +338,8 @@ private:
 		std::vector<isobus::CANMessageFrame> frames;
 		{
 			const std::lock_guard<std::mutex> lock(forTerminalMutex);
+			take_carried(Clock::now());
 			frames.swap(forTerminal);
-			const auto now = Clock::now();
-			while (!underway.empty() && underway.front().first <= now)
-			{
-				frames.push_back(underway.front().second);
-				underway.pop_front();
-			}
 		}
 		aow::link::Channel channel;
 		channel.bitrate = BITRATE;
@@ -411,10 +423,6 @@ private:
 		if (!client->sending)
 		{
 			send_last_words(id, client);
-		}
-		else
-		{
-			remove(id, client); // THROWAWAY: as it was, to see the test fail
 		}
 	}
 
@@ -571,7 +579,10 @@ void SharedBus::close()
 		reader.join();
 	}
 	link.reset();
-	received.clear();
+	{
+		const std::lock_guard<std::mutex> lock(receivedMutex);
+		received.clear();
+	}
 	if (opened)
 	{
 		opened = false; // Not every driver can be closed twice
