@@ -5,7 +5,7 @@
 
 The adapter is a Proemion CANlink, the only one that is reached over the network and so can be played: whatever the task
 controller sends to it reaches the implement and back, as over the cable. The terminal is SharpIsoTerm's and connects to the
-task controller's port, as AgOpenGPS does. implement.py is AgOpenOS' imitation of an implement (tests/vm/implement.py).
+task controller's port, as a guidance program does. implement.py is AgOpenOS' imitation of an implement (tests/vm/implement.py).
 """
 import collections
 import functools
