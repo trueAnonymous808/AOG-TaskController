@@ -12,6 +12,7 @@
 #include <atomic>
 #include <boost/asio.hpp>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,7 +22,8 @@
 #include <vector>
 
 #include "isobus/hardware_integration/can_hardware_plugin.hpp"
-#include "isobus/isobus/isobus_functionalities.hpp"
+#include "isobus/isobus/isobus_diagnostic_protocol.hpp"
+#include "isobus/isobus/isobus_language_command_interface.hpp"
 #include "isobus/isobus/isobus_preferred_addresses.hpp"
 #include "isobus/isobus/isobus_speed_distance_messages.hpp"
 #include "isobus/isobus/isobus_virtual_terminal_client.hpp"
@@ -33,6 +35,7 @@
 #include "guidance_track_context.hpp"
 #include "logging_utils.hpp"
 #include "office_import.hpp"
+#include "office_tasks.hpp"
 #include "section_demand.hpp"
 #include "settings.hpp"
 #include "task_controller.hpp"
@@ -41,6 +44,7 @@
 #include "udp_connections.hpp"
 #include "ui_status.hpp"
 #include "vt_command_cache.hpp"
+#include "vt_language.hpp"
 
 // git.h defines a non-inline function, so only main.cpp can include it
 extern "C" const char *git_Describe();
@@ -52,7 +56,8 @@ class Application
 public:
 	explicit Application(std::shared_ptr<isobus::CANHardwarePlugin> canDriver);
 
-	bool initialize();
+	/// @param waitWhileRunning waits that many ms, returns false when the app has to stop
+	bool initialize(const std::function<bool(std::uint32_t)> &waitWhileRunning);
 	bool update();
 	void stop();
 
@@ -71,8 +76,6 @@ private:
 		std::uint8_t address = 0;
 	};
 
-	void send_task_controller_status_message();
-
 	/// @brief Keeps the TC off the bus (no TC Status, no TC server update) for TcQuietPeriod::DURATION_MS
 	/// @param reason Logged, so the log shows why clients are about to reconnect
 	void start_tc_quiet_period(const std::string &reason);
@@ -85,10 +88,14 @@ private:
 	void check_section_demand();
 	/// @brief Lists the interrupted task as an active event while there is one. Call every second.
 	void check_interrupted_task();
+	/// @brief Says once per visit that the open field has office tasks. Call every second.
+	void check_office_tasks();
+	/// @returns nothing without a current office file
+	std::vector<office_tasks::Offered> offered_office_tasks(const TaskStore &store) const;
 	/// @brief Looks for a folder to import and adds an event when one appears. Call every second.
 	void check_office_import();
 
-	bool setup_can_hardware();
+	bool setup_can_hardware(const std::function<bool(std::uint32_t)> &waitWhileRunning);
 	bool setup_control_functions();
 	void setup_task_controller_server();
 	void setup_tecu_interfaces();
@@ -113,6 +120,9 @@ private:
 	void toggle_shown_task_finished();
 	/// @brief Takes in the office file from the import folder, unless a field is open; logs how it went and adds an event
 	void import_office_file();
+	/// @brief Moves the visit the task list was about
+	/// @param link nothing: to no office task
+	void pick_office_task(const std::optional<OfficeLink> &link);
 	void try_start_vt_client();
 	void handle_vt_disconnected();
 	void log_vt_capabilities();
@@ -145,6 +155,8 @@ private:
 	void update_vt_rate();
 	/// @brief Sends the texts of the task page, and remembers the task they show
 	void update_vt_task();
+	/// @brief Sends the texts of the task list, and remembers what they show
+	void update_vt_task_list();
 	/// @param clients the snapshot update_vt_pages() took, which implement points into
 	void update_vt_devices(const UiStatus &status, std::map<std::shared_ptr<isobus::ControlFunction>, ClientState> &clients, const ClientState *implement);
 	void update_vt_settings();
@@ -170,8 +182,9 @@ private:
 	std::unique_ptr<isobus::SpeedMessagesInterface> speedMessagesInterface;
 	std::unique_ptr<isobus::NMEA2000MessageInterface> nmea2000MessageInterface;
 	std::unique_ptr<TractorFacilities> tractorFacilities;
-	std::unique_ptr<isobus::ControlFunctionFunctionalities> tecuFunctionalities;
-	std::unique_ptr<isobus::ControlFunctionFunctionalities> tcFunctionalities;
+	std::unique_ptr<isobus::DiagnosticProtocol> tecuDiagnostics;
+	std::unique_ptr<isobus::DiagnosticProtocol> tcDiagnostics;
+	std::shared_ptr<isobus::PartneredControlFunction> partnerVT; ///< The VT we connect to; its language and units are followed also when the VT UI is off
 	std::shared_ptr<isobus::VirtualTerminalClient> vtClient;
 	std::unique_ptr<VtCommandCache> vtCommands;
 	std::vector<std::uint8_t> vtObjectPool;
@@ -191,7 +204,6 @@ private:
 	std::map<std::uint16_t, std::uint32_t> pendingVtValues; ///< Latest value per config object
 	std::uint8_t nmea2000SequenceIdentifier = 0;
 	std::uint32_t lastJ1939SpeedTransmit = 0;
-	std::uint32_t lastTCStatusTransmit = 0;
 
 	TcQuietPeriod tcQuiet;
 	std::int32_t lastSpeedValue = 0;
@@ -234,15 +246,30 @@ private:
 	static constexpr std::uint8_t RATE_CONTROLLER_SOURCE = 0x70; ///< AgIO-framing source of RateController's 0xF2 / 0xF4 (AOG's own 0xF4 comes from 0x7F)
 	std::optional<udp::endpoint> rateControllerEndpoint; ///< Where RateController's channel info (PGN 0xF4) came from: actuals (0xF5) go back there
 	std::uint32_t lastRateActualsMs = 0; ///< When PGN 0xF5 was last sent
-	/// The VT's Language Command byte 4 (mass bits 0-1, volume 2-3, area 4-5, distance 6-7), 0xFF = none yet;
-	/// set on the CAN thread, sent to RateController in 0xF5 byte 28 so its units follow the VT
-	std::atomic<std::uint8_t> vtUnits{ 0xFF };
+	/// Byte 4 (counted from 0) of the VT's Language Command (mass bits 0-1, volume 2-3, area 4-5, distance 6-7),
+	/// 0xFF = no setup heard from a VT yet; sent to RateController in 0xF5 byte 28 so its units follow the VT
+	std::uint8_t vtUnits = 0xFF;
 	std::uint8_t vtUnitsLogged = 0xFF;
-	std::uint32_t lastVtUnitsRequestMs = 0;
-	std::uint8_t vtUnitsRequests = 0; ///< Requests sent while the VT's units aren't known, counted to 10
+	// Static: the stack's control function state callback has no parent pointer
+	static inline std::atomic<std::uint64_t> receivedVtLanguage{ 0 }; ///< The VT's last Language Command with a setup, 0 = none; stored on the CAN thread, taken by main
+	static inline std::atomic<bool> vtCameOnline{ false }; ///< Set on the CAN thread, taken by main
+	bool vtLanguageKnown = false; ///< The connected VT sent its setup
+	std::uint32_t lastVtLanguageRequestMs = 0;
+	std::uint8_t vtLanguageRequests = 0; ///< Requests sent while the VT's Language Command isn't known, counted to 10
+	static void on_control_function_state(std::shared_ptr<isobus::ControlFunction> controlFunction, isobus::ControlFunctionState state);
+	static inline std::array<std::uint64_t, 256> claimedNames{}; ///< By address, from the claims handed out so far; CAN thread only
+	static void on_address_claim(const isobus::CANMessage &message, void *parent);
 	static void on_language_command(const isobus::CANMessage &message, void *parent);
 	static void on_tractor_speed(const isobus::CANMessage &message, void *parent);
-	void update_vt_units();
+	void update_vt_language();
+	void take_vt_language(std::uint64_t message);
+	void hand_over_language(const LanguageSetup &setup, bool report);
+	void apply_language(); ///< On the CAN thread, which also answers requests, so no answer has half of a setup
+	LanguageSetup stored_language() const;
+	std::optional<isobus::LanguageCommandInterface> tcLanguageInterface; ///< Answers requests for our setup, in place of the server's own
+	std::mutex languageMutex; ///< Guards the two below, from main to the CAN thread
+	std::optional<LanguageSetup> languageToApply;
+	bool reportLanguage = false;
 	std::uint32_t lastRateControllerMs = 0; ///< When RateController's channel info (PGN 0xF4) last came
 	static constexpr std::uint32_t RATE_CONTROLLER_TIMEOUT_MS = 5000; ///< No 0xF4 for this long (RC sends it every 2 s): RC closed, no more 0xF5
 
@@ -299,10 +326,17 @@ private:
 	RateAssignmentRow ratePressed; ///< The row whose hint the operator asked for, ddi 0 when none
 	std::string rateRefusal; ///< Why the last source change was refused, empty when it wasn't
 	std::uint32_t rateRefusedMs = 0;
-	std::size_t taskPage = 0; ///< The Task page shown, wraps around
+	std::size_t taskPage = 0; ///< The Task page shown
 	std::optional<ShownTask> taskShown; ///< As last sent, so the button acts on the task the operator saw
 	bool taskShownFinished = false;
 	std::string taskShownField; ///< UTF-8
+	std::size_t taskListPage = 0;
+	std::optional<Visit> taskListVisit; ///< The visit the task list was about as last sent, so a press moves the one the operator saw
+	std::vector<OfficeLink> taskListShown; ///< Its rows as last sent
+	std::uint32_t taskListChangedMs = 0; ///< When the visit or a row last changed
+	std::size_t officeTasksToPick = 0; ///< Of the open field, until the operator picks one or "No office task"
+	std::string officeAskedStart; ///< Start of the visit the event asked about: unlike its position, it stays the same when the visit moves
+	std::string officeAnsweredStart; ///< Start of the visit the operator picked for
 	SectionMismatchTracker mismatchTracker;
 	EventList events;
 	bool aogSeen = false;
