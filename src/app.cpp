@@ -19,6 +19,7 @@
 #include "isobus/isobus/isobus_task_controller_server.hpp"
 #include "isobus/utility/system_timing.hpp"
 
+#include "shared_bus.hpp"
 #include "task_controller.hpp"
 #include "tractor_facilities.hpp"
 
@@ -286,7 +287,7 @@ bool Application::setup_can_hardware(const std::function<bool(std::uint32_t)> &w
 	// The driver only reconnects by itself after a first connection, and a CANlink can still be starting when we do
 	static constexpr std::uint32_t CANLINK_START_WAIT_MS = 60000;
 	const auto startWaitBegin = isobus::SystemTiming::get_timestamp_ms();
-	while ((!started) && (nullptr != std::dynamic_pointer_cast<isobus::ProemionCANLinkInterface>(canDriver)) &&
+	while ((!started) && (nullptr != std::dynamic_pointer_cast<isobus::ProemionCANLinkInterface>(SharedBus::real_adapter(canDriver))) &&
 	       (isobus::SystemTiming::get_time_elapsed_ms(startWaitBegin) < CANLINK_START_WAIT_MS))
 	{
 		log("Init") << "The CANlink can't be reached yet, trying again..." << std::endl;

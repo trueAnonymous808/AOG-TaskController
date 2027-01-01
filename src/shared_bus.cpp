@@ -540,6 +540,12 @@ std::uint16_t SharedBus::get_port() const
 	return link ? link->get_port() : 0;
 }
 
+std::shared_ptr<isobus::CANHardwarePlugin> SharedBus::real_adapter(const std::shared_ptr<isobus::CANHardwarePlugin> &canDriver)
+{
+	const auto sharedBus = std::dynamic_pointer_cast<SharedBus>(canDriver);
+	return sharedBus ? sharedBus->adapter : canDriver;
+}
+
 void SharedBus::open()
 {
 	if (running)

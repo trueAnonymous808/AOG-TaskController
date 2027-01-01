@@ -46,6 +46,10 @@ public:
 	/// @returns The port which the terminal can connect to, 0 while there is none
 	std::uint16_t get_port() const;
 
+	/// @returns The driver of the real adapter: the one inside when canDriver is a SharedBus, otherwise canDriver itself.
+	/// For a question about the kind of the adapter, which the class around it would hide.
+	static std::shared_ptr<isobus::CANHardwarePlugin> real_adapter(const std::shared_ptr<isobus::CANHardwarePlugin> &canDriver);
+
 private:
 	class Link;
 

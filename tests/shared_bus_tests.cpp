@@ -732,3 +732,28 @@ TEST(SharedBus, AnAdapterThatDoesNotOpenStaysClosed)
 	EXPECT_FALSE(bus.write_frame(numbered(0x18FF00F7, 1)));
 	bus.close();
 }
+
+TEST(SharedBus, AnAdapterThatIsStillStartingOpensOnALaterTry)
+{
+	auto adapter = std::make_shared<MadeUpAdapter>();
+	adapter->opens = false;
+	SharedBus bus(adapter, 0);
+	bus.open();
+	bus.open();
+	EXPECT_FALSE(bus.get_is_valid());
+	adapter->opens = true;
+	bus.open();
+	EXPECT_TRUE(bus.get_is_valid());
+	EXPECT_NE(0, bus.get_port());
+	EXPECT_TRUE(bus.write_frame(numbered(0x18FF00F7, 1)));
+}
+
+TEST(SharedBus, TheKindOfTheRealAdapterCanBeAskedFor)
+{
+	// The task controller waits longer for a CANlink than for the others, and has to see it through the class around it
+	const std::shared_ptr<isobus::CANHardwarePlugin> adapter = std::make_shared<MadeUpAdapter>();
+	const std::shared_ptr<isobus::CANHardwarePlugin> shared = std::make_shared<SharedBus>(adapter, std::uint16_t(0));
+	EXPECT_EQ(adapter, SharedBus::real_adapter(shared));
+	EXPECT_EQ(adapter, SharedBus::real_adapter(adapter));
+	EXPECT_EQ(nullptr, SharedBus::real_adapter(nullptr));
+}
