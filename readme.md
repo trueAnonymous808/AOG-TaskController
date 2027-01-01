@@ -1,5 +1,7 @@
 # AOG-TaskController 🚜
 
+**English** · [Magyar](README.hu.md) · [Русский](README.ru.md)
+
 This is an experimental project to control sections of an ISOBUS implement using AgOpenGPS. It is based on the [AgIsoStack++](https://github.com/Open-Agriculture/AgIsoStack-plus-plus) library.
 
 AOG-TaskController joins the ISOBUS as its own device and takes over the Task Controller role. You turn off the terminal's built-in TC (section control) in the terminal's own settings. The terminal stays on the bus as the VT, so the implement's operator screens keep working as before.
