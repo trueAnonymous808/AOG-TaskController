@@ -1,0 +1,60 @@
+# Trial only, goes before the branch is merged: the whole suite on Linux, the program and the whole chain on Windows.
+name: Official fixes
+on:
+  push:
+    branches: [official-fixes]
+permissions:
+  contents: read
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+      - run: cmake -S . -B build -G Ninja -DAOG_TC_VALIDATE_IOP=ON -DCMAKE_BUILD_TYPE=Release -Wno-dev
+      - run: cmake --build build
+      - run: cmake --build build --target aog_tc_tests
+      - run: ctest --test-dir build --output-on-failure -j 4
+      - name: Style
+        if: ${{ !cancelled() }}
+        run: |
+          pip install -q clang-format==16.0.6
+          clang-format --style=file -i src/shared_bus.cpp include/shared_bus.hpp tests/shared_bus_tests.cpp src/main.cpp src/app.cpp
+          git diff --exit-code
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+      - run: cmake -S . -B build -DAOG_TC_VALIDATE_IOP=ON -Wno-dev
+      - run: cmake --build build --config Release --parallel --target AOG-TaskController shared_bus_tests
+      - if: ${{ !cancelled() }}
+        run: ctest --test-dir build -C Release --output-on-failure -j 4 -R SharedBus
+      - name: Fetch the terminal, the implement and the link's checker
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p ../chain/packages && cd ../chain
+          curl -sfSL -o packages/SharpIsoTerm.0.1.4.nupkg https://github.com/chriskinal/SharpIsoTerm/releases/download/v0.1.4/SharpIsoTerm.0.1.4.nupkg
+          echo "e6eaaf3cb3a44bc26e47483994e7fd4ace2a7d7a9927ee7b1bf000c3f751e614  packages/SharpIsoTerm.0.1.4.nupkg" | sha256sum -c
+          curl -sfSO https://raw.githubusercontent.com/trueAnonymous808/AgOpenOS/896c8432873590c491cea65e6bffee3e3d55d7ff/tests/vm/implement.py
+          curl -sfSO https://raw.githubusercontent.com/chriskinal/SharpIsoTerm/e577c43e7a81edcedf7cd5c28bf3ad2a67b115ab/bench/aowlink_check.py
+      - if: ${{ !cancelled() }}
+        shell: bash
+        run: dotnet build -c Release -o ../chain/terminal tests/shared_bus_chain/terminal/terminal.csproj -v q "-p:RestoreAdditionalProjectSources=$(cygpath -m "$PWD/../chain/packages")"
+      - name: The whole chain with an imitated implement and a real terminal
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          cd ../chain
+          python "$GITHUB_WORKSPACE/tests/shared_bus_chain/chain.py" "$GITHUB_WORKSPACE/build/Release/AOG-TaskController.exe" terminal/terminal.exe implement.py aowlink_check.py
