@@ -37,12 +37,15 @@ class Adapter:
     """The adapter's end of the network, and the bus behind it with the implement on it."""
 
     def __init__(self, implement):
-        self.server = socket.create_server(("127.0.0.1", PORT))
-        self.server.setblocking(False)
+        self.server = None                      # nobody reaches it before it is switched on
         self.implement, self.card, self.waiting, self.data = implement, None, collections.deque(), b""
         self.heard = collections.Counter()      # frames of each address
         self.queue, self.most, self.waited = collections.deque(), 0, {}         # what the card has yet to put on the bus
         self.free = 0.0                         # when the bus is free again
+
+    def switch_on(self):
+        self.server = socket.create_server(("127.0.0.1", PORT))
+        self.server.setblocking(False)
 
     def pdu(self, command, data):
         head = bytes([0x43, 1 + len(data), command]) + data
@@ -150,6 +153,10 @@ def main():
 
     print("--- the task controller and the implement, no terminal yet", flush=True)
     task_controller = subprocess.Popen([controller, "--can_adapter=proemion", f"--can_channel=127.0.0.1:{PORT}", "--log2file"])
+    time.sleep(6)       # a CANlink can still be starting when the task controller does
+    if not check("the task controller waits for an adapter that is not there yet", task_controller.poll() is None, task_controller.poll()):
+        sys.exit(failures)
+    adapter.switch_on()
     implement.claim(time.monotonic())
     check("the task controller opens the adapter", until(20, lambda: adapter.heard[0xF7]))
     check("the task controller takes the implement", until(40, lambda: last("joined", "lost") == "joined"))
