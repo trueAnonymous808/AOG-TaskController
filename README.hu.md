@@ -101,7 +101,10 @@ Az AOG-TaskController a beállításait egy `settings.json` fájlból olvassa, a
 | `announceTcGeo` | `bool` | `false` | Pozícióalapú vezérlés nélkül jelenti be a TC-GEO-t (a TC version option 1. bitje, és TC-GEO a PGN 64654-ben, poligontérképek nélkül): a TC a RateControllertől kapott kijuttatási mennyiségeket küldi. Egyes munkagépek csak olyan TC-től fogadnak el kijuttatási mennyiséget, amelyik ezt bejelenti. Újraindítás után lép életbe. |
 | `tcVersion` | `integer` | `3` | A Task Controller verziókódja `0` és `4` között; a `3` a Second Edition Draft. |
 | `languageCode` | `string` | `"en"` | Az ISOBUS-on hirdetett kétbetűs nyelvkód. |
-| `countryCode` | `string` | `"US"` | Az ISOBUS-on hirdetett kétbetűs országkód. |
+| `countryCode` | `string` | `"US"` | Az ISOBUS-on hirdetett kétbetűs országkód. Üres = nincs megadva. |
+| `languageFormats` | `int[4]` | `[80, 3, 0, 0]` | A nyelvi üzenet (Language Command) 3–6. bájtja: tizedesjel és időformátum, dátumformátum, mértékegységek. |
+
+A `languageCode`, a `countryCode` és a `languageFormats` értékét a program a csatlakoztatott VT-től veszi át, és elmenti, ha változik. Amit kézzel írsz be, az tehát csak addig marad meg, amíg egy másképp beállított VT nem csatlakozik.
 
 ### Példa: `settings.json`
 
@@ -114,7 +117,8 @@ Az AOG-TaskController a beállításait egy `settings.json` fájlból olvassa, a
   "vtEnabled": true,
   "tcVersion": 3,
   "languageCode": "en",
-  "countryCode": "US"
+  "countryCode": "US",
+  "languageFormats": [80, 3, 0, 0]
 }
 ```
 
@@ -126,12 +130,15 @@ Az alkalmazás naplózza az észlelt VT-verziót, a képernyőméretet, a funkci
 
 ## Feladatok importálása gazdaságirányító programból
 
-Az AOG-TaskController be tudja venni a gazdaságirányító programod által exportált ISOXML feladatfájlt (a `TASKDATA` mappát). Egyelőre csak ellenőrzi és megőrzi a fájlt: a benne lévő feladatokat még nem tudod kiválasztani a VT-n.
+Az AOG-TaskController be tudja venni a gazdaságirányító programod által exportált ISOXML feladatfájlt (a `TASKDATA` mappát). Utána a VT-n kiválasztod, hogy a munkád melyik feladathoz tartozik. A kész munkát fájlként még nem tudja visszaküldeni az irodának.
 
 1. Exportáld a feladatokat ISOXML-ként, és csomagold ki az exportot, ha `.zip`.
 2. Másold a `TASKDATA` mappát az `office/import/` mappába, a `settings.json` mellé. Windowson ez a `%APPDATA%\AOG-TaskController\office\import\`. Ezt a mappát az AOG-TaskController hozza létre, amikor fut. A teljes mappát másold, ne csak a benne lévő fájlokat.
 3. Zárd be a táblát az AgOpenGPS-ben.
 4. A VT-n nyisd meg a Task (feladat) menüt, és nyomd meg az Import (importálás) gombot. A gomb fölötti sor ekkor ezt írja ki: `Imported:` a feladatok számával, `Not imported:` az okkal, vagy `Already imported`, ha semmi sem változott benne.
+5. Nyisd meg a táblát az AgOpenGPS-ben, és dolgozz a szokásos módon. Ha a fájlban van feladat ehhez a táblához, azt a VT eseményei és a kezdőlapja (Home) is kiírják. Nyomd meg a Task, majd a Task list (feladatlista) gombot, és válassz egyet.
+
+Később is választhatsz: a tábla megnyitása óta végzett munka az összesítőivel együtt átkerül a feladatba. Ez addig lehetséges, amíg a tábla nyitva van, és a bezárása után is, amíg másik táblát nem nyitsz. Ha rosszul választottál, válassz másik feladatot. A „No office task” (nincs irodai feladat) újra kiveszi belőle a munkát. A listában elöl a nyitott tábla feladatai állnak, alattuk az összes többi. Ha legközelebb megnyitod a táblát, a feladat folytatódik, amíg meg nem nyomod a „Finish task” (feladat befejezése) gombot, vagy új fájlt nem importálsz.
 
 Ha az Import gomb szürke, a fölötte lévő sor megmondja, miért: nyitva van egy tábla, vagy nem található `TASKDATA` mappa. A zip fájlt, az `office/import/` mappában lévő különálló fájlokat és a másik mappán belüli `TASKDATA` mappát figyelmen kívül hagyja.
 
